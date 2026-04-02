@@ -1,0 +1,540 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { 
+  Upload, Play, Pause, Save, Image as ImageIcon, Video, Music, 
+  Type, Sparkles, Trash2, ChevronRight, ChevronLeft, Download
+} from 'lucide-react';
+
+// --- Effect Configurations & Particle Systems ---
+const EFFECTS = {
+  NONE: '없음',
+  STARS: '별빛',
+  DOWNPOUR: '소나기',
+  DRIZZLE: '이슬비',
+  SNOW: '눈송이',
+  CHERRY: '벚꽃',
+  FLOWERS: '작은꽃송이',
+  SUNLIGHT: '햇빛',
+  LEAVES: '낙엽',
+  SMALL_LEAVES: '작은 낙엽',
+  STEAM: '수증기',
+  FOGGING: '김서림',
+  MIST: '안개'
+};
+
+const App = () => {
+  // --- States ---
+  const [images, setImages] = useState([]); // Max 10
+  const [videos, setVideos] = useState([]); // Max 5
+  const [audioMusic, setAudioMusic] = useState(null);
+  const [audioNarration, setAudioNarration] = useState(null);
+  
+  const [texts, setTexts] = useState({
+    first: '퍼스트 문구',
+    second: '세컨드 문구',
+    third: '서드 문구'
+  });
+  
+  const [activeEffect, setActiveEffect] = useState(EFFECTS.NONE);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentIndex, setCurrentIndex] = useState(0); // Index in the combined timeline
+  const [progress, setProgress] = useState(0);
+  
+  // UI States
+  const [activeTab, setActiveTab] = useState('media');
+  const [isExporting, setIsExporting] = useState(false);
+
+  // Refs for preview and recording
+  const canvasRef = useRef(null);
+  const videoRef = useRef(document.createElement('video'));
+  const audioMusicRef = useRef(new Audio());
+  const audioNarrationRef = useRef(new Audio());
+  const requestRef = useRef();
+
+  // --- Combined Timeline Logic ---
+  // Images stay for 5 seconds, videos play their duration
+  const timeline = [...images.map(img => ({ ...img, type: 'image', duration: 5000 })), 
+                    ...videos.map(vid => ({ ...vid, type: 'video' }))];
+
+  // --- File Handlers ---
+  const handleImageUpload = (e) => {
+    const files = Array.from(e.target.files);
+    if (images.length + files.length > 10) {
+      alert("이미지는 최대 10장까지만 가능해, 오빠!");
+      return;
+    }
+    const newImages = files.map(file => ({
+      id: Math.random().toString(36).substr(2, 9),
+      url: URL.createObjectURL(file),
+      name: file.name
+    }));
+    setImages([...images, ...newImages]);
+  };
+
+  const handleVideoUpload = (e) => {
+    const files = Array.from(e.target.files);
+    if (videos.length + files.length > 5) {
+      alert("영상은 최대 5개까지만 가능해!");
+      return;
+    }
+    files.forEach(file => {
+      const url = URL.createObjectURL(file);
+      const tempVideo = document.createElement('video');
+      tempVideo.src = url;
+      tempVideo.onloadedmetadata = () => {
+        setVideos(prev => [...prev, {
+          id: Math.random().toString(36).substr(2, 9),
+          url,
+          name: file.name,
+          duration: tempVideo.duration * 1000
+        }]);
+      };
+    });
+  };
+
+  const handleAudioUpload = (type, e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    if (type === 'music') {
+      setAudioMusic({ url, name: file.name });
+      audioMusicRef.current.src = url;
+    } else {
+      setAudioNarration({ url, name: file.name });
+      audioNarrationRef.current.src = url;
+    }
+  };
+
+  // --- Particle/Animation Logic ---
+  const particles = useRef([]);
+  const initParticles = (type) => {
+    particles.current = [];
+    const count = type === EFFECTS.MIST || type === EFFECTS.STEAM ? 20 : 50;
+    for (let i = 0; i < count; i++) {
+      particles.current.push({
+        x: Math.random() * 1080,
+        y: Math.random() * 1920,
+        size: Math.random() * 5 + 2,
+        speed: Math.random() * 3 + 1,
+        angle: Math.random() * Math.PI * 2,
+        opacity: Math.random()
+      });
+    }
+  };
+
+  useEffect(() => {
+    initParticles(activeEffect);
+  }, [activeEffect]);
+
+  // --- Drawing Logic ---
+  const drawFrame = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const currentItem = timeline[currentIndex];
+
+    // 1. Clear & Background
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 2. Draw Media
+    if (currentItem) {
+      if (currentItem.type === 'image') {
+        const img = new Image();
+        img.src = currentItem.url;
+        // Simple Fit (Assuming 9:16)
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      } else if (currentItem.type === 'video') {
+        if (videoRef.current.src !== currentItem.url) {
+          videoRef.current.src = currentItem.url;
+          if (isPlaying) videoRef.current.play().catch(() => {});
+        }
+        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+      }
+    }
+
+    // 3. Draw Effects
+    drawEffectLayer(ctx, canvas.width, canvas.height, activeEffect, particles.current);
+
+    // 4. Draw Texts
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'white';
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = 'black';
+    
+    // Top Texts
+    ctx.font = 'bold 60px sans-serif';
+    ctx.fillText(texts.first, canvas.width / 2, 150);
+    ctx.font = '40px sans-serif';
+    ctx.fillText(texts.second, canvas.width / 2, 230);
+    
+    // Bottom Text
+    ctx.font = 'bold 50px sans-serif';
+    ctx.fillText(texts.third, canvas.width / 2, canvas.height - 150);
+    
+    ctx.shadowBlur = 0;
+
+    if (isPlaying) {
+      requestRef.current = requestAnimationFrame(drawFrame);
+    }
+  }, [currentIndex, timeline, isPlaying, texts, activeEffect]);
+
+  const drawEffectLayer = (ctx, w, h, effect, pts) => {
+    if (effect === EFFECTS.NONE) return;
+
+    pts.forEach(p => {
+      ctx.beginPath();
+      ctx.globalAlpha = p.opacity;
+      
+      switch(effect) {
+        case EFFECTS.STARS:
+          ctx.fillStyle = 'white';
+          ctx.arc(p.x, p.y, p.size/2, 0, Math.PI * 2);
+          ctx.fill();
+          p.opacity = 0.5 + Math.sin(Date.now() * 0.005 + p.x) * 0.5;
+          break;
+        case EFFECTS.SNOW:
+          ctx.fillStyle = 'white';
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+          p.y += p.speed;
+          if (p.y > h) p.y = -10;
+          break;
+        case EFFECTS.DOWNPOUR:
+        case EFFECTS.DRIZZLE:
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+          ctx.lineWidth = effect === EFFECTS.DOWNPOUR ? 3 : 1;
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x, p.y + 20);
+          ctx.stroke();
+          p.y += p.speed * 5;
+          if (p.y > h) p.y = -20;
+          break;
+        case EFFECTS.CHERRY:
+          ctx.fillStyle = '#ffb7c5';
+          ctx.ellipse(p.x, p.y, p.size, p.size/1.5, p.angle, 0, Math.PI * 2);
+          ctx.fill();
+          p.y += p.speed;
+          p.x += Math.sin(p.y * 0.01) * 2;
+          if (p.y > h) p.y = -10;
+          break;
+        case EFFECTS.LEAVES:
+        case EFFECTS.SMALL_LEAVES:
+          ctx.fillStyle = effect === EFFECTS.LEAVES ? '#d35400' : '#f39c12';
+          const leafSize = effect === EFFECTS.LEAVES ? p.size * 2 : p.size;
+          ctx.fillRect(p.x, p.y, leafSize, leafSize);
+          p.y += p.speed;
+          p.x += Math.cos(p.y * 0.01) * 2;
+          if (p.y > h) p.y = -10;
+          break;
+        case EFFECTS.SUNLIGHT:
+          const grad = ctx.createRadialGradient(w/2, 0, 0, w/2, 0, w);
+          grad.addColorStop(0, 'rgba(255, 255, 200, 0.3)');
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.globalAlpha = 1;
+          ctx.fillRect(0,0,w,h);
+          break;
+        case EFFECTS.STEAM:
+        case EFFECTS.MIST:
+        case EFFECTS.FOGGING:
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+          ctx.arc(p.x, p.y, p.size * 20, 0, Math.PI * 2);
+          ctx.fill();
+          p.x += Math.sin(Date.now() * 0.001) * 0.5;
+          break;
+      }
+      ctx.globalAlpha = 1.0;
+    });
+  };
+
+  useEffect(() => {
+    if (isPlaying) {
+      requestRef.current = requestAnimationFrame(drawFrame);
+    } else {
+      cancelAnimationFrame(requestRef.current);
+      videoRef.current.pause();
+    }
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [isPlaying, drawFrame]);
+
+  // Handle Audio playback sync
+  useEffect(() => {
+    if (isPlaying) {
+      if (audioMusic) audioMusicRef.current.play();
+      if (audioNarration) audioNarrationRef.current.play();
+    } else {
+      audioMusicRef.current.pause();
+      audioNarrationRef.current.pause();
+    }
+  }, [isPlaying, audioMusic, audioNarration]);
+
+  // --- Export Function ---
+  const handleExport = async () => {
+    setIsExporting(true);
+    setIsPlaying(false);
+    
+    const stream = canvasRef.current.captureStream(30);
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const chunks = [];
+
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'my-vertical-video.webm';
+      a.click();
+      setIsExporting(false);
+    };
+
+    // Auto-play through entire timeline once for recording
+    recorder.start();
+    setCurrentIndex(0);
+    setIsPlaying(true);
+    
+    // This is a simplified sequential player for export
+    let idx = 0;
+    const playNext = () => {
+      if (idx < timeline.length) {
+        setCurrentIndex(idx);
+        const duration = timeline[idx].duration || 5000;
+        setTimeout(() => {
+          idx++;
+          playNext();
+        }, duration);
+      } else {
+        setIsPlaying(false);
+        recorder.stop();
+      }
+    };
+    playNext();
+  };
+
+  return (
+    <div className="flex flex-col md:flex-row h-screen bg-slate-900 text-white font-sans overflow-hidden">
+      {/* Sidebar Controls */}
+      <div className="w-full md:w-80 flex flex-col border-r border-slate-700 bg-slate-800">
+        <div className="p-4 border-b border-slate-700 flex justify-around">
+          <button 
+            onClick={() => setActiveTab('media')}
+            className={`p-2 rounded-lg ${activeTab === 'media' ? 'bg-blue-600' : 'hover:bg-slate-700'}`}
+          >
+            <ImageIcon size={20} />
+          </button>
+          <button 
+            onClick={() => setActiveTab('text')}
+            className={`p-2 rounded-lg ${activeTab === 'text' ? 'bg-blue-600' : 'hover:bg-slate-700'}`}
+          >
+            <Type size={20} />
+          </button>
+          <button 
+            onClick={() => setActiveTab('effect')}
+            className={`p-2 rounded-lg ${activeTab === 'effect' ? 'bg-blue-600' : 'hover:bg-slate-700'}`}
+          >
+            <Sparkles size={20} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-6">
+          {activeTab === 'media' && (
+            <>
+              {/* Images Section */}
+              <div>
+                <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                  <ImageIcon size={16} /> 이미지 ({images.length}/10)
+                </h3>
+                <label className="flex items-center justify-center w-full h-12 border-2 border-dashed border-slate-600 rounded-lg cursor-pointer hover:border-blue-500 transition-colors">
+                  <Upload size={18} className="mr-2" />
+                  <span className="text-xs">이미지 추가</span>
+                  <input type="file" multiple accept="image/*" className="hidden" onChange={handleImageUpload} />
+                </label>
+                <div className="grid grid-cols-3 gap-2 mt-3">
+                  {images.map((img, i) => (
+                    <div key={img.id} className="relative group aspect-[9/16] bg-black rounded overflow-hidden">
+                      <img src={img.url} className="w-full h-full object-cover" />
+                      <button 
+                        onClick={() => setImages(images.filter(item => item.id !== img.id))}
+                        className="absolute top-1 right-1 p-1 bg-red-500 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Videos Section */}
+              <div>
+                <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                  <Video size={16} /> 동영상 ({videos.length}/5)
+                </h3>
+                <label className="flex items-center justify-center w-full h-12 border-2 border-dashed border-slate-600 rounded-lg cursor-pointer hover:border-blue-500 transition-colors">
+                  <Upload size={18} className="mr-2" />
+                  <span className="text-xs">영상 추가</span>
+                  <input type="file" multiple accept="video/*" className="hidden" onChange={handleVideoUpload} />
+                </label>
+                <div className="space-y-2 mt-3">
+                  {videos.map((vid) => (
+                    <div key={vid.id} className="flex items-center justify-between p-2 bg-slate-700 rounded text-xs">
+                      <span className="truncate w-32">{vid.name}</span>
+                      <button onClick={() => setVideos(videos.filter(v => v.id !== vid.id))}>
+                        <Trash2 size={14} className="text-red-400" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Audio Section */}
+              <div>
+                <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                  <Music size={16} /> 오디오
+                </h3>
+                <div className="space-y-3">
+                  <div>
+                    <span className="text-[10px] text-slate-400 uppercase">배경 음악</span>
+                    <input type="file" accept="audio/*" className="hidden" id="bg-music" onChange={(e) => handleAudioUpload('music', e)} />
+                    <label htmlFor="bg-music" className="block w-full p-2 bg-slate-700 rounded text-xs mt-1 cursor-pointer hover:bg-slate-600">
+                      {audioMusic ? audioMusic.name : '음악 선택...'}
+                    </label>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 uppercase">나레이션</span>
+                    <input type="file" accept="audio/*" className="hidden" id="narration" onChange={(e) => handleAudioUpload('narration', e)} />
+                    <label htmlFor="narration" className="block w-full p-2 bg-slate-700 rounded text-xs mt-1 cursor-pointer hover:bg-slate-600">
+                      {audioNarration ? audioNarration.name : '나레이션 선택...'}
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'text' && (
+            <div className="space-y-4">
+              <h3 className="text-sm font-semibold mb-3">문구 설정</h3>
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs text-slate-400">상단: 퍼스트 문구</label>
+                  <input 
+                    type="text" 
+                    value={texts.first} 
+                    onChange={e => setTexts({...texts, first: e.target.value})}
+                    className="w-full mt-1 p-2 bg-slate-700 rounded text-sm focus:ring-1 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400">상단: 세컨드 문구</label>
+                  <input 
+                    type="text" 
+                    value={texts.second} 
+                    onChange={e => setTexts({...texts, second: e.target.value})}
+                    className="w-full mt-1 p-2 bg-slate-700 rounded text-sm focus:ring-1 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400">하단: 서드 문구</label>
+                  <input 
+                    type="text" 
+                    value={texts.third} 
+                    onChange={e => setTexts({...texts, third: e.target.value})}
+                    className="w-full mt-1 p-2 bg-slate-700 rounded text-sm focus:ring-1 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'effect' && (
+            <div>
+              <h3 className="text-sm font-semibold mb-3">에니메이션 효과</h3>
+              <div className="grid grid-cols-2 gap-2">
+                {Object.values(EFFECTS).map(eff => (
+                  <button 
+                    key={eff}
+                    onClick={() => setActiveEffect(eff)}
+                    className={`p-2 text-xs rounded border transition-all ${activeEffect === eff ? 'bg-blue-600 border-blue-400 shadow-lg' : 'bg-slate-700 border-slate-600 hover:border-slate-400'}`}
+                  >
+                    {eff}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="p-4 bg-slate-900">
+          <button 
+            disabled={timeline.length === 0 || isExporting}
+            onClick={handleExport}
+            className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-xl font-bold hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg"
+          >
+            {isExporting ? '인코딩 중...' : <><Download size={20} /> 영상 내보내기 (MP4)</>}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Preview Area */}
+      <div className="flex-1 flex flex-col items-center justify-center p-4 bg-slate-950 relative">
+        <div className="relative shadow-2xl rounded-2xl overflow-hidden border-4 border-slate-800" 
+             style={{ height: '80vh', aspectRatio: '9/16' }}>
+          <canvas 
+            ref={canvasRef}
+            width={1080}
+            height={1920}
+            className="w-full h-full bg-black object-contain"
+          />
+          
+          {/* Preview Overlay */}
+          {!isPlaying && timeline.length === 0 && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500 p-8 text-center">
+              <Upload size={48} className="mb-4 opacity-20" />
+              <p className="text-lg font-medium">왼쪽 메뉴에서 미디어를 추가해줘!</p>
+              <p className="text-sm opacity-60 mt-2">이미지는 10장, 영상은 5개까지 가능해 오빠님!</p>
+            </div>
+          )}
+
+          {isExporting && (
+             <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center">
+                <div className="w-16 h-16 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+                <p className="font-bold">동영상 파일 생성 중...</p>
+                <p className="text-sm text-slate-400 mt-2">창을 닫지 말아줘!</p>
+             </div>
+          )}
+        </div>
+
+        {/* Playback Controls */}
+        <div className="mt-8 flex items-center gap-6 bg-slate-800 px-6 py-3 rounded-full shadow-xl">
+          <button 
+            onClick={() => setCurrentIndex(prev => Math.max(0, prev - 1))}
+            className="p-2 hover:bg-slate-700 rounded-full transition-colors"
+          >
+            <ChevronLeft size={24} />
+          </button>
+          <button 
+            onClick={() => setIsPlaying(!isPlaying)}
+            className="p-4 bg-blue-600 hover:bg-blue-500 rounded-full transition-all transform hover:scale-105"
+          >
+            {isPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />}
+          </button>
+          <button 
+            onClick={() => setCurrentIndex(prev => Math.min(timeline.length - 1, prev + 1))}
+            className="p-2 hover:bg-slate-700 rounded-full transition-colors"
+          >
+            <ChevronRight size={24} />
+          </button>
+        </div>
+
+        {/* Mini Timeline Info */}
+        <div className="mt-4 text-sm text-slate-400 flex gap-4">
+          <span>항목: {currentIndex + 1} / {timeline.length || 0}</span>
+          <span>효과: {activeEffect}</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default App;
+
